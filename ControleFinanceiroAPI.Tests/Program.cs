@@ -56,8 +56,8 @@ Equal("Existente", datasDaFatura[0].Status, "Burger já lançado com data corret
 Equal(new DateTime(2026, 10, 31), datasDaFatura[0].Correspondente!.Data,
     "data da planilha prevalece para o Burger");
 Equal("Existente", datasDaFatura[1].Status, "iFood já lançado com data correta na planilha");
-Equal("NaoEncontrada", datasDaFatura[2].Status,
-    "Estrada dos Romeiros não é o McDonald's apesar do mesmo valor");
+Equal("Existente", datasDaFatura[2].Status,
+    "diferença de um dia é aceita com valor, pessoa, cartão e parcela iguais");
 var datasConvertidas = GoogleSheetsService.ConferirParcelasPluggy(
     [
         new("burger", new DateTime(2026, 10, 31), 96.39m, "Camila", "Itau Titular", "1/1",
@@ -72,8 +72,8 @@ var datasConvertidas = GoogleSheetsService.ConferirParcelasPluggy(
             "Mc donalds")
     ]);
 Equal("Existente", datasConvertidas[0].Status, "compra com data UTC convertida e estabelecimento igual já existe");
-Equal("Revisar", datasConvertidas[1].Status,
-    "data UTC convertida igual à de outro estabelecimento não deve ser importada automaticamente");
+Equal("Existente", datasConvertidas[1].Status,
+    "descrição não interfere na correspondência de data e valor");
 var dataAmbigua = GoogleSheetsService.ConferirParcelasPluggy(
     [new("burger", new DateTime(2026, 11, 1), 96.39m, "Camila", "Itau Titular", "1/1",
         "99Food The Burger")],
@@ -140,8 +140,27 @@ var compraUtcSemDescricaoIgual = GoogleSheetsService.ConferirParcelasPluggy(
     [new("pasteis", new DateTime(2026, 11, 10), 54m, "Camila", "Itau Titular", "1/1",
         "PASTEIS KOYAMA", new DateTime(2026, 11, 11))],
     [new(1561, new DateTime(2026, 11, 10), 54m, "Camila", "Itau Titular", "", "Pastel", "1479")]);
-Equal("Revisar", compraUtcSemDescricaoIgual[0].Status,
-    "data UTC convertida e valor igual, mas descrição diferente, exigem revisão");
+Equal("Existente", compraUtcSemDescricaoIgual[0].Status,
+    "data UTC convertida e valor igual não exigem revisão por descrição diferente");
+var diferencaUmDia = GoogleSheetsService.ConferirParcelasPluggy(
+    [
+        new("pasteis", new DateTime(2026, 11, 11), 54m, "Camila", "Itau Titular", "1/1", "Pastel"),
+        new("valor-diferente", new DateTime(2026, 11, 11), 65.19m, "Camila", "Itau Titular", "1/1", "Shopee")
+    ],
+    [
+        new(1561, new DateTime(2026, 11, 10), 54m, "Camila", "Itau Titular", "1/1", "Outro nome"),
+        new(1562, new DateTime(2026, 11, 10), 65.20m, "Camila", "Itau Titular", "1/1", "Shopee")
+    ]);
+Equal("Existente", diferencaUmDia[0].Status, "um dia de diferença com valor exato já está lançado");
+Equal("NaoEncontrada", diferencaUmDia[1].Status, "um centavo diferente não é valor exato");
+var mesmaLinhaParaDuasCompras = GoogleSheetsService.ConferirParcelasPluggy(
+    [
+        new("primeira", new DateTime(2026, 11, 10), 54m, "Camila", "Itau Titular", "1/1", "Pastel"),
+        new("segunda", new DateTime(2026, 11, 10), 54m, "Camila", "Itau Titular", "1/1", "Outra compra")
+    ],
+    [new(1561, new DateTime(2026, 11, 10), 54m, "Camila", "Itau Titular", "1/1", "Pastel")]);
+Equal("Revisar", mesmaLinhaParaDuasCompras[0].Status, "uma linha não confirma duas compras");
+Equal("Revisar", mesmaLinhaParaDuasCompras[1].Status, "segunda compra disputando a linha exige revisão");
 
 var serieParaCorrigir = Enumerable.Range(1, 3).Select(numero =>
     new GoogleSheetsService.LancamentoConferencia(1600 + numero,

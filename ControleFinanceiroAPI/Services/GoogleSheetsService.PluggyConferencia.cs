@@ -31,6 +31,9 @@ public partial class GoogleSheetsService
         var linhasExatas = lancamentos.Where(lancamento => parcelas.Any(parcela =>
             CorrespondenciaExata(lancamento, parcela)))
             .Select(lancamento => lancamento.Linha).ToHashSet();
+        var disputasExatasPorLinha = parcelas.SelectMany(parcela => lancamentos.Where(item =>
+                CorrespondenciaExata(item, parcela)).Select(item => item.Linha))
+            .GroupBy(linha => linha).ToDictionary(grupo => grupo.Key, grupo => grupo.Count());
 
         var candidatosPorParcela = parcelas.Select(parcela => lancamentos.Any(item =>
                 CorrespondenciaExata(item, parcela))
@@ -41,6 +44,7 @@ public partial class GoogleSheetsService
             .GroupBy(item => item.Linha).ToDictionary(grupo => grupo.Key, grupo => grupo.Count());
 
         return parcelas.Select((parcela, indice) => ConferirParcela(parcela, lancamentos, linhasExatas,
+            disputasExatasPorLinha,
             candidatosPorParcela[indice], disputasPorLinha)).ToList();
     }
 
@@ -66,12 +70,14 @@ public partial class GoogleSheetsService
 
     private static ResultadoConferenciaPluggy ConferirParcela(ParcelaPluggyConferencia parcela,
         IReadOnlyList<LancamentoConferencia> lancamentos, IReadOnlySet<int> linhasExatas,
+        IReadOnlyDictionary<int, int> disputasExatasPorLinha,
         IReadOnlyList<LancamentoConferencia> candidatosProximos, IReadOnlyDictionary<int, int> disputasPorLinha)
     {
         var pessoa = lancamentos.Where(item => Igual(item.Pessoa, parcela.Pessoa)).ToList();
         var exatos = pessoa.Where(item => CorrespondenciaExata(item, parcela)).ToList();
         if (exatos.Count > 0)
-            return new(parcela.Id, exatos.Count == 1 ? "Existente" : "Revisar", exatos[0], exatos.Count, exatos);
+            return new(parcela.Id, exatos.Count == 1 && disputasExatasPorLinha[exatos[0].Linha] == 1
+                ? "Existente" : "Revisar", exatos[0], exatos.Count, exatos);
 
         var iniciosDaSerie = EncontrarIniciosDaSerie(parcela, lancamentos);
         if (iniciosDaSerie.Count > 0)
@@ -98,17 +104,6 @@ public partial class GoogleSheetsService
                 return new(parcela.Id, "Revisar", inicioComValorProximo[0], inicioComValorProximo.Count, inicioComValorProximo);
         }
 
-        // Uma data convertida de UTC pode coincidir com uma compra de outro estabelecimento.
-        // Não assumir que é a mesma: exigir revisão antes de permitir nova importação.
-        if (DataFoiAjustada(parcela))
-        {
-            var mesmaDataEValor = pessoa.Where(item => !linhasExatas.Contains(item.Linha) &&
-                Igual(item.Cartao, parcela.Cartao) && MesmaParcela(item.Parcela, parcela.Parcela) &&
-                item.Data == parcela.Data.Date && item.Valor == parcela.Valor).ToList();
-            if (mesmaDataEValor.Count > 0)
-                return new(parcela.Id, "Revisar", mesmaDataEValor[0], mesmaDataEValor.Count, mesmaDataEValor);
-        }
-
         var disponiveis = pessoa.Where(item => !linhasExatas.Contains(item.Linha)).ToList();
         var cartaoDivergente = disponiveis.FirstOrDefault(item => !Igual(item.Cartao, parcela.Cartao) &&
             item.Data == parcela.Data.Date && item.Valor == parcela.Valor &&
@@ -122,13 +117,12 @@ public partial class GoogleSheetsService
     private static bool DataProximaDaMesmaCompra(LancamentoConferencia item, ParcelaPluggyConferencia parcela) =>
         Igual(item.Pessoa, parcela.Pessoa) && Igual(item.Cartao, parcela.Cartao) &&
         item.Valor == parcela.Valor && Math.Abs((item.Data - parcela.Data.Date).Days) == 1 &&
-        MesmaParcela(item.Parcela, parcela.Parcela) && DescricaoRelacionada(item.Descricao, parcela.Descricao);
+        MesmaParcela(item.Parcela, parcela.Parcela);
 
     private static bool CorrespondenciaExata(LancamentoConferencia item, ParcelaPluggyConferencia parcela) =>
         Igual(item.Pessoa, parcela.Pessoa) && Igual(item.Cartao, parcela.Cartao) &&
         item.Data == parcela.Data.Date && item.Valor == parcela.Valor &&
-        MesmaParcela(item.Parcela, parcela.Parcela) &&
-        (!DataFoiAjustada(parcela) || DescricaoRelacionada(item.Descricao, parcela.Descricao));
+        MesmaParcela(item.Parcela, parcela.Parcela);
 
     private static List<LancamentoConferencia> EncontrarIniciosDaSerie(
         ParcelaPluggyConferencia parcela, IReadOnlyList<LancamentoConferencia> lancamentos)
