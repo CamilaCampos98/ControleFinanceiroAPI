@@ -27,25 +27,39 @@ public partial class GoogleSheetsService
     public static IReadOnlyList<ResultadoConferenciaPluggy> ConferirParcelasPluggy(
         IReadOnlyList<ParcelaPluggyConferencia> parcelas, IReadOnlyList<LancamentoConferencia> lancamentos)
     {
+        // Quando duas compras têm os mesmos dados financeiros, a descrição desempata qual
+        // lançamento pertence a cada uma. Sem esse desempate, uma linha pode ocultar ambas.
+        var comprasComMesmoValor = parcelas.GroupBy(parcela => (
+                parcela.Data.Date, parcela.Valor, Pessoa: Normalizar(parcela.Pessoa),
+                Cartao: Normalizar(parcela.Cartao), parcela.Parcela))
+            .Where(grupo => grupo.Count() > 1)
+            .SelectMany(grupo => grupo.Select(parcela => parcela.Id)).ToHashSet();
+        bool CandidatoDaCompra(LancamentoConferencia item, ParcelaPluggyConferencia parcela) =>
+            !comprasComMesmoValor.Contains(parcela.Id) ||
+            DescricaoRelacionada(item.Descricao, parcela.Descricao);
+
         // Um lançamento exato pertence à sua própria compra; não pode servir de candidato para outra.
         var linhasExatas = lancamentos.Where(lancamento => parcelas.Any(parcela =>
-            CorrespondenciaExata(lancamento, parcela)))
+            CorrespondenciaExata(lancamento, parcela) && CandidatoDaCompra(lancamento, parcela)))
             .Select(lancamento => lancamento.Linha).ToHashSet();
         var disputasExatasPorLinha = parcelas.SelectMany(parcela => lancamentos.Where(item =>
-                CorrespondenciaExata(item, parcela)).Select(item => item.Linha))
+                CorrespondenciaExata(item, parcela) && CandidatoDaCompra(item, parcela))
+                .Select(item => item.Linha))
             .GroupBy(linha => linha).ToDictionary(grupo => grupo.Key, grupo => grupo.Count());
 
         var candidatosPorParcela = parcelas.Select(parcela => lancamentos.Any(item =>
-                CorrespondenciaExata(item, parcela))
+                CorrespondenciaExata(item, parcela) && CandidatoDaCompra(item, parcela))
             ? new List<LancamentoConferencia>()
             : lancamentos.Where(item => !linhasExatas.Contains(item.Linha) &&
-                DataProximaDaMesmaCompra(item, parcela)).ToList()).ToList();
+                DataProximaDaMesmaCompra(item, parcela) && CandidatoDaCompra(item, parcela))
+                .ToList()).ToList();
         var disputasPorLinha = candidatosPorParcela.SelectMany(candidatos => candidatos)
             .GroupBy(item => item.Linha).ToDictionary(grupo => grupo.Key, grupo => grupo.Count());
 
         return parcelas.Select((parcela, indice) => ConferirParcela(parcela, lancamentos, linhasExatas,
             disputasExatasPorLinha,
-            candidatosPorParcela[indice], disputasPorLinha)).ToList();
+            candidatosPorParcela[indice], disputasPorLinha,
+            item => CandidatoDaCompra(item, parcela))).ToList();
     }
 
     private static LancamentoConferencia? LerLancamento(IList<object> linha, int numero)
@@ -71,15 +85,17 @@ public partial class GoogleSheetsService
     private static ResultadoConferenciaPluggy ConferirParcela(ParcelaPluggyConferencia parcela,
         IReadOnlyList<LancamentoConferencia> lancamentos, IReadOnlySet<int> linhasExatas,
         IReadOnlyDictionary<int, int> disputasExatasPorLinha,
-        IReadOnlyList<LancamentoConferencia> candidatosProximos, IReadOnlyDictionary<int, int> disputasPorLinha)
+        IReadOnlyList<LancamentoConferencia> candidatosProximos, IReadOnlyDictionary<int, int> disputasPorLinha,
+        Func<LancamentoConferencia, bool> candidatoDaCompra)
     {
         var pessoa = lancamentos.Where(item => Igual(item.Pessoa, parcela.Pessoa)).ToList();
-        var exatos = pessoa.Where(item => CorrespondenciaExata(item, parcela)).ToList();
+        var exatos = pessoa.Where(item => CorrespondenciaExata(item, parcela) && candidatoDaCompra(item)).ToList();
         if (exatos.Count > 0)
             return new(parcela.Id, exatos.Count == 1 && disputasExatasPorLinha[exatos[0].Linha] == 1
                 ? "Existente" : "Revisar", exatos[0], exatos.Count, exatos);
 
-        var iniciosDaSerie = EncontrarIniciosDaSerie(parcela, lancamentos);
+        var iniciosDaSerie = EncontrarIniciosDaSerie(parcela, lancamentos)
+            .Where(candidatoDaCompra).ToList();
         if (iniciosDaSerie.Count > 0)
         {
             var inicio = iniciosDaSerie[0];
@@ -97,6 +113,7 @@ public partial class GoogleSheetsService
         {
             var inicioComValorProximo = pessoa.Where(item => item.IdLancamento.Length > 0 &&
                 !linhasExatas.Contains(item.Linha) && Igual(item.Cartao, parcela.Cartao) &&
+                candidatoDaCompra(item) &&
                 MesmaParcela(item.Parcela, parcela.Parcela) &&
                 Math.Abs((item.Data - parcela.Data.Date).Days) <= 1 &&
                 Math.Abs(item.Valor - parcela.Valor) is > 0 and <= 0.10m).ToList();
@@ -106,6 +123,7 @@ public partial class GoogleSheetsService
 
         var disponiveis = pessoa.Where(item => !linhasExatas.Contains(item.Linha)).ToList();
         var cartaoDivergente = disponiveis.FirstOrDefault(item => !Igual(item.Cartao, parcela.Cartao) &&
+            candidatoDaCompra(item) &&
             item.Data == parcela.Data.Date && item.Valor == parcela.Valor &&
             (!DataFoiAjustada(parcela) || DescricaoRelacionada(item.Descricao, parcela.Descricao)));
         if (cartaoDivergente is not null)

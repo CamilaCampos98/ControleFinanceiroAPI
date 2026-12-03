@@ -180,16 +180,19 @@ public partial class GoogleSheetsService
     }
 
     public bool HasMatchingImportedInstallment(CompraModel compra)
+        => HasMatchingImportedInstallment(compra, ReadData($"{SheetName}!A:J"));
+
+    public static bool HasMatchingImportedInstallment(CompraModel compra, IList<IList<object>> rows)
     {
         var totalInstallments = Math.Max(1, compra.TotalParcelas);
         var firstInstallment = Math.Clamp(compra.ParcelaInicial, 1, totalInstallments);
         var remaining = totalInstallments - firstInstallment + 1;
         var installmentAmount = compra.ValorTotal / remaining;
         var expected = Enumerable.Range(0, remaining)
-            .Select(index => GetInstallmentDate(compra, index).Date)
+            .Select(index => (Date: GetInstallmentDate(compra, index).Date,
+                Parcela: totalInstallments > 1 ? $"{firstInstallment + index}/{totalInstallments}" : "1/1"))
             .ToHashSet();
 
-        var rows = ReadData($"{SheetName}!A:J");
         foreach (var row in rows.Skip(1))
         {
             if (!string.Equals(row.ElementAtOrDefault(7)?.ToString()?.Trim(), compra.Pessoa.Trim(),
@@ -198,7 +201,10 @@ public partial class GoogleSheetsService
                     StringComparison.OrdinalIgnoreCase) ||
                 !DateTime.TryParseExact(row.ElementAtOrDefault(6)?.ToString()?.Trim(),
                     ["yyyy-MM-dd", "dd/MM/yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None,
-                    out var existingDate) || !expected.Contains(existingDate.Date))
+                    out var existingDate) || !expected.Any(item => item.Date == existingDate.Date &&
+                    MesmaParcela(row.ElementAtOrDefault(2)?.ToString() ?? "", item.Parcela)) ||
+                compra.ExigirDescricaoNaConferencia && !DescricaoRelacionada(
+                    row.ElementAtOrDefault(3)?.ToString() ?? "", compra.Descricao))
                 continue;
 
             var amountText = row.ElementAtOrDefault(4)?.ToString() ?? "";
@@ -212,6 +218,9 @@ public partial class GoogleSheetsService
         {
             var lancamentos = rows.Skip(1).Select((row, index) => LerLancamento(row, index + 2))
                 .Where(item => item is not null).Cast<LancamentoConferencia>().ToList();
+            if (compra.ExigirDescricaoNaConferencia)
+                lancamentos = lancamentos.Where(item => DescricaoRelacionada(item.Descricao,
+                    compra.Descricao)).ToList();
             var parcela = new ParcelaPluggyConferencia("", compra.Data, installmentAmount,
                 compra.Pessoa, compra.Cartao, $"{firstInstallment}/{totalInstallments}", compra.Descricao);
             if (ConferirParcelasPluggy([parcela], lancamentos)[0].Status != "NaoEncontrada")

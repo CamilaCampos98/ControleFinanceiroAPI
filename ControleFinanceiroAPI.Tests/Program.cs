@@ -159,8 +159,49 @@ var mesmaLinhaParaDuasCompras = GoogleSheetsService.ConferirParcelasPluggy(
         new("segunda", new DateTime(2026, 11, 10), 54m, "Camila", "Itau Titular", "1/1", "Outra compra")
     ],
     [new(1561, new DateTime(2026, 11, 10), 54m, "Camila", "Itau Titular", "1/1", "Pastel")]);
-Equal("Revisar", mesmaLinhaParaDuasCompras[0].Status, "uma linha não confirma duas compras");
-Equal("Revisar", mesmaLinhaParaDuasCompras[1].Status, "segunda compra disputando a linha exige revisão");
+Equal("Existente", mesmaLinhaParaDuasCompras[0].Status,
+    "estabelecimento identifica a primeira compra de mesmo valor");
+Equal("NaoEncontrada", mesmaLinhaParaDuasCompras[1].Status,
+    "linha da primeira compra não pode ocultar a segunda de mesmo valor");
+
+var comprasDeDezembro = new[]
+{
+    new GoogleSheetsService.ParcelaPluggyConferencia("barraca", new DateTime(2026, 11, 29),
+        10m, "Camila", "Itau Titular", "1/1", "MP *BARRACADOJUNIOSASCOBR"),
+    new GoogleSheetsService.ParcelaPluggyConferencia("alberto", new DateTime(2026, 11, 29),
+        10m, "Camila", "Itau Titular", "1/1", "AlbertoFerreiraSaBARUERIBR")
+};
+var lancamentoDeOutraCompra = new GoogleSheetsService.LancamentoConferencia(1620,
+    new DateTime(2026, 11, 28), 10m, "Camila", "Itau Titular", "", "OSASCOOSASCOBR");
+var mesmoValorOutraCompra = GoogleSheetsService.ConferirParcelasPluggy(comprasDeDezembro,
+    [lancamentoDeOutraCompra]);
+Equal("NaoEncontrada", mesmoValorOutraCompra[0].Status,
+    "compra de mesmo valor de outro estabelecimento não deve ocultar Barraca do Junio");
+Equal("NaoEncontrada", mesmoValorOutraCompra[1].Status,
+    "compra de mesmo valor de outro estabelecimento não deve ocultar Alberto Ferreira");
+var barracaInserida = new GoogleSheetsService.LancamentoConferencia(1635,
+    new DateTime(2026, 11, 29), 10m, "Camila", "Itau Titular", "", "MP *BARRACADOJUNIOSASCOBR");
+var depoisDaPrimeiraImportacao = GoogleSheetsService.ConferirParcelasPluggy(comprasDeDezembro,
+    [lancamentoDeOutraCompra, barracaInserida]);
+Equal("Existente", depoisDaPrimeiraImportacao[0].Status,
+    "primeira compra importada deve sair da conferência");
+Equal("NaoEncontrada", depoisDaPrimeiraImportacao[1].Status,
+    "segunda compra de mesmo valor deve continuar disponível");
+var linhasMesmoValor = new List<IList<object>>
+{
+    Row("IdLan", "FormaPgto", "Parcela", "Compra", "Valor", "MesAno", "Data", "Pessoa", "Fonte", "Cartao"),
+    Row(1512, "Crédito", "", "OSASCOOSASCOBR", "10,00", "11/2026", "2026-11-28", "Camila", "Salario", "Itau Titular"),
+    Row(1525, "Crédito", "", "MP *BARRACADOJUNIOSASCOBR", "10,00", "12/2026", "2026-11-29", "Camila", "Salario", "Itau Titular")
+};
+var modeloAlberto = new CompraModel { Pessoa = "Camila", Cartao = "Itau Titular",
+    Descricao = "AlbertoFerreiraSaBARUERIBR", Data = new DateTime(2026, 11, 29),
+    ValorTotal = 10m, ParcelaInicial = 1, TotalParcelas = 1, ImportacaoPluggy = true,
+    ExigirDescricaoNaConferencia = true };
+Equal(false, GoogleSheetsService.HasMatchingImportedInstallment(modeloAlberto, linhasMesmoValor),
+    "API não pode bloquear segunda compra de mesmo valor por uma linha de outro estabelecimento");
+modeloAlberto.Descricao = "MP *BARRACADOJUNIOSASCOBR";
+Equal(true, GoogleSheetsService.HasMatchingImportedInstallment(modeloAlberto, linhasMesmoValor),
+    "API deve bloquear a repetição da compra que já foi importada");
 
 var serieParaCorrigir = Enumerable.Range(1, 3).Select(numero =>
     new GoogleSheetsService.LancamentoConferencia(1600 + numero,
